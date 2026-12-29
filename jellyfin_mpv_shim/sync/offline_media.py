@@ -601,17 +601,15 @@ class OfflineVideo(Video):
         On the way in, specifically, because that is where online filters
         too: ``include_segment_types=conf.wanted_segment_types()`` means an
         "off" type never reaches ``self.intros`` at all. ``segment_action``
-        at playback is a weaker, later layer -- ``get_current_intro`` picks
-        the FIRST segment covering the position and ``player.update`` sets
-        ``is_in_intro`` for whatever it returns, before consulting the
-        action. Letting an "off" type in would therefore give a downloaded
-        file two behaviours a streamed one cannot have: a forward seek
-        eaten by a Commercial the viewer turned off (``skip_intro_on_seek``),
-        and an off-typed segment masking a wanted one where the two overlap,
-        so the Skip button never appears.
+        at playback is a weaker, later layer -- ``player.update`` sets
+        ``is_in_intro`` for whatever ``get_current_intro`` returns, before
+        consulting the action. Letting an "off" type in would therefore give
+        a downloaded file a behaviour a streamed one cannot have: a forward
+        seek eaten by a Commercial the viewer turned off
+        (``skip_intro_on_seek``).
 
         An item downloaded before this shipped simply has no file, which is
-        the same as an item with no segments.
+        the same as an item with no segments: its chapter names are used.
         """
         if self.intro_tried:
             return
@@ -621,17 +619,19 @@ class OfflineVideo(Video):
             with open(path, encoding="utf-8") as fh:
                 segments = json.load(fh)
         except (OSError, ValueError):
-            return
+            segments = None
         wanted = conf.wanted_segment_types()
+        found = []
         for seg in segments or ():
             try:
                 if seg["Type"] not in wanted:
                     continue
-                self.intros.append(Intro(seg["Type"],
-                                         seg["StartTicks"] / 10000000,
-                                         seg["EndTicks"] / 10000000))
+                found.append(Intro(seg["Type"],
+                                   seg["StartTicks"] / 10000000,
+                                   seg["EndTicks"] / 10000000))
             except (KeyError, TypeError):
                 log.debug("Skipping malformed offline segment %r", seg)
+        self._set_segments(found, media_source_id)
 
     # -- trickplay (scrubbing previews) -----------------------------------
 

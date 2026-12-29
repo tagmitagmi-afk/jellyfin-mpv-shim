@@ -3918,6 +3918,24 @@ eq(fake.log.props["user-data/mpvtk/active"], true,
    "a direction over the Skip button did not bring the bar up")
 fake.send("mpvtk-hud-skip", "")
 
+-- =================================== one segment running into the next
+--
+-- A recap ends where the intro starts, so no '' arrives between them. The
+-- second button has to come up on its own, and a repeat of the same label
+-- (every playstate carries it) must not bring one back.
+fake.send("mpvtk-hud", "no")
+fake.send("mpvtk-hud", "yes", fake.token({ hide = 4, mode = "hover" }))
+fake.send("mpvtk-hud-skip", "Skip Recap")
+fake.advance(11)
+fake.fire_timers()
+fake.send("mpvtk-hud-skip", "Skip Recap")
+eq(fake.log.keybinds["mpvtk_skip_enter"], nil,
+   "a repeated label brought the Skip button back")
+fake.send("mpvtk-hud-skip", "Skip Intro")
+ok(fake.log.keybinds["mpvtk_skip_enter"] ~= nil,
+   "the intro after a recap was never offered")
+fake.send("mpvtk-hud-skip", "")
+
 -- ============================================ #737: the leaked skip click
 --
 -- Reported as "right click to pause causes the UI to become unresponsive":

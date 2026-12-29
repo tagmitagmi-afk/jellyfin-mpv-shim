@@ -7115,7 +7115,9 @@ end)
 -- HUD state; whichever of the two buttons is appropriate then draws.
 mp.register_script_message('mpvtk-hud-skip', function(label)
     label = (label ~= nil and label ~= '') and label or nil
-    local started = label ~= nil and state.phud.intro == nil
+    -- a DIFFERENT label is a start too: a recap can run straight into the
+    -- intro, with no gap for a '' to arrive in
+    local started = label ~= nil and label ~= state.phud.intro
     state.phud.intro = label
     if not state.phud.mode then return end
     if label == nil then

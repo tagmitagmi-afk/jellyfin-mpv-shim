@@ -4,10 +4,12 @@ import urllib.parse
 import os.path
 import re
 import pathlib
+import threading
+import time
 from io import BytesIO
 from sys import platform
 
-from . import conf
+from . import chapter_segments, conf
 from .conf import settings
 from .language_config import apply as apply_language_config
 from .utils import (IMAGE_SUBTITLE_CODECS, answering_server,
@@ -183,6 +185,13 @@ def build_video(item_id, parent, aid=None, sid=None, srcid=None,
         return None
     return Video(item_id, parent, aid, sid, srcid,
                  explicit_tracks=explicit_tracks)
+
+
+#: Seconds before each fresh attempt at a segment lookup that failed.
+SEGMENT_RETRY_DELAYS = (5, 15, 45)
+
+#: How far before its end (seconds) a segment stops counting as live.
+SEGMENT_END_SLACK = 0.1
 
 
 class Intro(object):
@@ -845,31 +854,95 @@ class Video(object):
             return
         self.intro_tried = True
 
-        # provided by plugin
         try:
-            skip_intro_data = self.client.jellyfin.get_media_segments(
-                media_source_id,
-                include_segment_types=conf.wanted_segment_types(),
-            )
-            for intro in skip_intro_data["Items"]:
-                self.intros.append(
-                    Intro(
-                        intro["Type"],  # Intro or Outro
-                        intro["StartTicks"] / 10000000,
-                        intro["EndTicks"] / 10000000,
-                    )
-                )
-        except:
-            log.warning(
-                "Fetching intro data failed.",
-                exc_info=1,
-            )
+            segments = self._fetch_segments(media_source_id)
+        except Exception:
+            # One dropped request must not cost the whole episode its skips.
+            log.warning("Fetching intro data failed; will retry.",
+                        exc_info=True)
+            segments = []
+            threading.Thread(target=self._retry_segments,
+                             args=(media_source_id,), daemon=True,
+                             name="segment-retry").start()
+        self._set_segments(segments, media_source_id)
+
+    def _fetch_segments(self, media_source_id):
+        # The segments themselves are provided by a server plugin.
+        data = self.client.jellyfin.get_media_segments(
+            media_source_id,
+            include_segment_types=conf.wanted_segment_types(),
+        )
+        return [Intro(seg["Type"],
+                      seg["StartTicks"] / 10000000,
+                      seg["EndTicks"] / 10000000)
+                for seg in data["Items"]]
+
+    def _retry_segments(self, media_source_id):
+        """Off the playback path: ask again a few times, then give up."""
+        for delay in SEGMENT_RETRY_DELAYS:
+            time.sleep(delay)
+            try:
+                segments = self._fetch_segments(media_source_id)
+            except Exception:
+                log.debug("Retrying intro data failed.", exc_info=True)
+                continue
+            self._set_segments(segments, media_source_id)
+            return
+        log.warning("Giving up on intro data for this item.")
+
+    def _set_segments(self, segments, media_source_id):
+        """Adopt ``segments``, filling the types they lack from chapter names.
+
+        Replaces the list in one assignment: a retry lands while the player
+        is reading it.
+        """
+        segments = list(segments)
+        try:
+            segments += self._chapter_segments(segments, media_source_id)
+        except Exception:
+            log.warning("Could not read segments from the chapters.",
+                        exc_info=True)
+        self.intros = segments
+
+    def _chapter_segments(self, known, media_source_id):
+        item = self.item or {}
+        # The item's chapters are its own file's. Another version of it can
+        # be cut differently, and its source carries a different id.
+        if (len(item.get("MediaSources") or ()) > 1
+                and media_source_id != item.get("Id")):
+            return []
+        have = {seg.type for seg in known}
+        runtime = ((self.media_source or {}).get("RunTimeTicks")
+                   or item.get("RunTimeTicks"))
+        return [
+            Intro(kind, start, end)
+            for kind, start, end in chapter_segments.from_chapters(
+                item, runtime,
+                [t for t in conf.wanted_segment_types() if t not in have])
+            if not any(start < seg.end and seg.start < end for seg in known)
+        ]
 
     def get_current_intro(self, time):
-        for intro in self.intros:
-            if intro.start <= time and time <= intro.end:
-                return intro.start <= time, intro
-        return False, None
+        """``(ready, segment)`` for the segment to act on at ``time``.
+
+        Segments can overlap. One still due an automatic skip wins, then one
+        to ask about, so that a long recap cannot hide the intro inside it.
+        Otherwise the server's order stands.
+        """
+        def rank(seg):
+            action = conf.segment_action(seg.type)
+            if action == "always" and not seg.has_triggered:
+                return 0
+            return 2 if action == "off" else 1
+
+        # Over slightly BEFORE its end: that is where a skip lands, and mpv
+        # may stop a hair short of it. Counting that as still inside offers
+        # the button again for what was just skipped.
+        live = [seg for seg in self.intros
+                if seg.start <= time < seg.end - SEGMENT_END_SLACK]
+        if not live:
+            return False, None
+        return True, min(live, key=rank)
 
     def _imaged_chapters(self):
         """``(server index, chapter)`` for chapters that have an image. A

@@ -2913,11 +2913,18 @@ class PlayerManager(AudioMixin, ReportingMixin, WindowMixin):
                     should_skip = (not intro.has_triggered
                                    and action == "always"
                                    and not in_group)
+                    # Already skipped once and here again: the viewer went
+                    # back into it. Skipping again would fight them, but
+                    # they still get the button.
                     should_prompt = (action == "ask"
-                                     or (action == "always" and in_group))
+                                     or (action == "always"
+                                         and (in_group
+                                              or intro.has_triggered)))
 
                     if should_skip and ready_to_skip:
-                        intro.has_triggered = True
+                        # skip_intro marks it triggered. Not before: it asks
+                        # get_current_intro again, which prefers a segment
+                        # still due its automatic skip.
                         self.skip_intro()
                         self._player.show_text(
                             segment_labels(intro.type)[1], 3000, 1)
@@ -2951,8 +2958,9 @@ class PlayerManager(AudioMixin, ReportingMixin, WindowMixin):
         except _mpv_errors:
             self._handle_mpv_disconnect()
             return
-        if (self._hud_skip is None) != (prev_hud_skip is None):
-            # A skippable segment just started/ended: push a playstate
+        if self._hud_skip is not prev_hud_skip:
+            # A skippable segment just started/ended, or ran straight into
+            # the next one: push a playstate
             # now so the HUD's skip button (and the idle overlay) track
             # it within a pump instead of the 5s timeline cadence.
             self.push_playstate()

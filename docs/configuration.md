@@ -477,7 +477,11 @@ Signs worth knowing on PipeWire/PulseAudio:
 ### Skip Intro / Credits
 
 Uses the server's media segments. Each setting is `off`, `ask` (show a **Skip** button; a
-seek prompt with other OSC styles) or `always` (skip silently).
+seek prompt with other OSC styles) or `always` (skip silently). Going back into a segment
+that was skipped automatically shows the button rather than skipping it again.
+
+If the server has no segment of a type for an episode, the shim uses the file's chapter names
+instead: `OP`, `Opening`, `Intro`, `ED`, `Ending`, `Credits`, `Preview`, `Recap` and similar.
 
 - `segment_intro` - Intros. Default: `ask`
 - `segment_outro` - Credits. Default: `ask`
