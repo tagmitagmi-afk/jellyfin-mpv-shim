@@ -6,6 +6,8 @@ on:
       - master
       - main
       - working
+  # The "Run workflow" button in the Actions tab.
+  workflow_dispatch:
 jobs:
   # A warning, never a failure: builds already drop what po_lint finds
   # (gen_pkg.sh), and a volunteer's typo on Weblate must not fail a build.
